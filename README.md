@@ -18,6 +18,12 @@ reading and Clawd on a stack of books, a live usage card, and a sticker tray of 
   白天奶油橙色、夜间深蓝配月亮星星；她会呼吸眨眼，Claude 工作时她会凑近看书，Clawd 会敲键盘。
 - **Usage card 用量卡片**: context (measured against your auto-compact window when you set one), the 5-hour limit and the weekly limit, drawn right in the backdrop.
   在背景里直接显示 context（设置了 auto compact 会按压缩阈值计算）、5 小时额度和每周额度。
+- **Near-limit warning 快满提醒**: when context passes 80% or a rate limit passes 90%, the card glows with a ! badge and a toast tells you once (for context, it suggests `/compact`).
+  context 超过 80% 或额度超过 90% 时，卡片会发光并挂上 ! 标记，同时弹一次提示（context 快满时提醒你 `/compact`）。
+- **Done chime 做完提示**: when a turn of 30 seconds or more ends, a soft chime plays (macOS) and stars burst from her book. `/clawd-theme sound off` keeps it quiet.
+  30 秒以上的任务结束时，播放一声轻柔的提示音（macOS），她的书里飞出星星；`/clawd-theme sound off` 可关闭声音。
+- **Clawd at work Clawd 干活**: while Claude works, Clawd types on a keyboard for commands and edits, reads a book for file reads, and sweeps a magnifying glass for searches.
+  Claude 工作时，Clawd 会根据工具换动作：运行命令和改文件时敲键盘，读文件时看书，搜索时拿放大镜。
 - **Sticker tray 表情包**: a ✿ 表情包 button above the prompt opens her chibi stickers, each with a common Chinese prompt (继续, 这是什么意思？, 跑一下测试 …). Click a caption to put it in the prompt box.
   聊天框上方的 ✿ 表情包按钮，点开是她的 Q 版表情包，点下面的文字就把常用提示词放进输入框。
 - **Layout 布局**: drag the card, the girl and Clawd on a small map to move or resize them; the layout is shared by every session.
@@ -58,6 +64,7 @@ Sessions that were already open pick it up after `/reload-plugins`.
 | Command | What it does |
 | --- | --- |
 | `/clawd-theme on \| off` | Turn the look on, or back to the app's own look. 开关主题 |
+| `/clawd-theme sound on \| off` | Turn the done chime on or off. 开关做完提示音 |
 | `/clawd-theme status` | Show versions, platform and whether the app draws the backdrop: paste it into an issue if the girl and Clawd don't appear. 显示版本、平台、背景是否被绘制；背景不出现时请附上这段输出 |
 | `/clawd-layout` | Open the Layout pane: drag figures, or use the buttons. 打开布局面板 |
 | `/clawd-context 400k \| auto` | Set the context limit by hand, or detect the auto-compact window. 手动设置或自动识别 context 上限 |

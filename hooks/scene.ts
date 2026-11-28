@@ -4,7 +4,12 @@
 import type { Layout, Place } from '../types'
 import { BOOKS, GIRL } from './art'
 
-export type CardRow = { label: string; value: string; percent?: number; detail: string }
+export type CardRow = { label: string; value: string; percent?: number; detail: string; warn?: boolean }
+
+/** What Clawd is doing with his hands while Claude works: typing, reading, or searching. */
+export type Act = 'type' | 'read' | 'search'
+/** How long the done effect plays after a long turn ends. */
+export const DONE_MS = 2600
 
 export const W = 1672
 export const H = 941
@@ -93,6 +98,22 @@ const STYLE = [
   '@keyframes legs{0%{transform:translateY(0)}50%{transform:translateY(-0.4px)}}',
   '.working .dot{animation:dots 1.5s ease-in-out infinite}',
   '@keyframes dots{0%,100%{opacity:.15}40%{opacity:.9}}',
+  // near a limit: the card glows and wears a badge; her face stays as it is
+  '.ucw{fill:none;stroke:#e5533d;stroke-width:4;animation:ucw 1.8s ease-in-out infinite}@keyframes ucw{0%,100%{opacity:.2}50%{opacity:.85}}',
+  '.ucwv{fill:#c2412d}.ucwb circle{fill:#e5533d}.ucwb text{fill:#fff;font:800 16px ' + FONT + '}',
+  '.ucwb{transform-box:fill-box;transform-origin:center;animation:ucwb 1.8s ease-in-out infinite}@keyframes ucwb{0%,100%{transform:scale(1)}50%{transform:scale(1.15)}}',
+  '@media (prefers-color-scheme: dark){.ucwv{fill:#ff8a6b}}',
+  // done: after a long turn, stars burst from her book and Clawd hops
+  '.burst{fill:#ffb347;opacity:0}.done .burst{animation:burst 1.6s ease-out both}',
+  '@keyframes burst{0%{opacity:0;transform:translateY(0) scale(.4)}15%{opacity:1}100%{opacity:0;transform:translateY(-170px) scale(1.6)}}',
+  '.done .clawd{animation:cjump 1s ease-out both}',
+  '@keyframes cjump{0%,100%{transform:translateY(0)}25%{transform:translateY(-1.4px)}50%{transform:translateY(0)}70%{transform:translateY(-0.7px)}85%{transform:translateY(0)}}',
+  // Clawd's hands at work: keys light up, a page turns, the lens sweeps
+  '.act .dot{visibility:hidden}.kbb{fill:#3e261c}.key{fill:#f3dcc7}.pg{fill:#fffaf3}.ln{fill:#c9a98c}.cov{fill:#8a4b2a}.lens{fill:#bfe3ff;fill-opacity:.55}.rim{fill:#3e261c}',
+  '.k0,.k1,.k2{animation:key .45s steps(1) infinite}.k1{animation-delay:-.15s}.k2{animation-delay:-.3s}@keyframes key{0%{fill:#ff9a4a}50%{fill:#f3dcc7}}',
+  '.flip{transform-box:fill-box;transform-origin:left;animation:flip 2.4s ease-in-out infinite}@keyframes flip{0%,45%{transform:scaleX(1)}70%{transform:scaleX(0)}95%,100%{transform:scaleX(-1)}}',
+  '.mag{animation:mag 1.8s ease-in-out infinite}@keyframes mag{0%,100%{transform:translate(0,0)}25%{transform:translate(.5px,-.4px)}50%{transform:translate(1px,0)}75%{transform:translate(.5px,.4px)}}',
+  '.act-search .eyes{transform:translateX(.4px)}.act-read .eyes{transform:translateY(.25px)}',
 ].join('')
 
 // Each animated selector: its period and its own offset, so a redraw resumes in phase.
@@ -195,14 +216,43 @@ const SPARKS = [
 // Clawd on a 1-unit grid, after the reference sticker: body, arms, four legs, two eyes.
 const U = 14.5
 const CLAWD_AT = { x: 1017, y: 652 }
-const CLAWD =
+const CLAWD_OPEN =
   `<g transform="translate(${CLAWD_AT.x} ${CLAWD_AT.y}) scale(${U})"><g class="clawd" shape-rendering="crispEdges">` +
   '<g class="cb"><rect x="-2" y="2" width="12" height="2"/><rect width="8" height="5"/>' +
   '<rect class="la" y="4.9" width="1" height="3.1"/><rect class="lb" x="2" y="4.9" width="1" height="3.1"/>' +
   '<rect class="la" x="5" y="4.9" width="1" height="3.1"/><rect class="lb" x="7" y="4.9" width="1" height="3.1"/></g>' +
   '<g class="eyes ce"><rect x="1" y="1" width="1" height="1"/><rect x="6" y="1" width="1" height="1"/></g>' +
-  '<rect class="dot t0" x="1.5" y="-2.2" width="1" height="1"/><rect class="dot t1" x="3.5" y="-2.2" width="1" height="1"/><rect class="dot t2" x="5.5" y="-2.2" width="1" height="1"/>' +
-  '</g></g>'
+  '<rect class="dot t0" x="1.5" y="-2.2" width="1" height="1"/><rect class="dot t1" x="3.5" y="-2.2" width="1" height="1"/><rect class="dot t2" x="5.5" y="-2.2" width="1" height="1"/>'
+
+// What Clawd holds for each act, on his grid (a unit is one of his pixels).
+const PROPS: Record<Act, string> = {
+  // a keyboard on the books at his feet, three keys lighting in turn
+  type:
+    '<rect class="kbb" x="-1.2" y="6.7" width="10.4" height="1.3"/>' +
+    [0, 1, 2, 3, 4, 5, 6].map(i => `<rect class="key${i === 1 ? ' k0' : i === 3 ? ' k1' : i === 5 ? ' k2' : ''}" x="${(-0.8 + i * 1.4).toFixed(1)}" y="6.9" width="1" height="0.4"/>`).join('') +
+    '<rect class="key" x="0.8" y="7.45" width="6.4" height="0.35"/>',
+  // an open book held up to his chest, its right page turning over
+  read:
+    '<rect class="cov" x="0.2" y="2.3" width="7.6" height="2.9"/><rect class="pg" x="0.5" y="2.5" width="3.4" height="2.5"/>' +
+    '<rect class="ln" x="0.9" y="3" width="2.6" height="0.3"/><rect class="ln" x="0.9" y="3.65" width="2.2" height="0.3"/><rect class="ln" x="0.9" y="4.3" width="2.6" height="0.3"/>' +
+    '<rect class="pg flip" x="4.1" y="2.5" width="3.4" height="2.5"/>',
+  // a magnifying glass in his right claw, sweeping
+  search:
+    '<g class="mag"><rect class="lens" x="11.2" y="-1.4" width="2.6" height="2.6"/>' +
+    '<rect class="rim" x="10.8" y="-1.8" width="3.4" height="0.5"/><rect class="rim" x="10.8" y="1.2" width="3.4" height="0.5"/>' +
+    '<rect class="rim" x="10.8" y="-1.8" width="0.5" height="3.5"/><rect class="rim" x="13.7" y="-1.8" width="0.5" height="3.5"/>' +
+    '<rect class="rim" x="10.1" y="1.6" width="0.9" height="0.9"/><rect class="rim" x="9.6" y="2.2" width="0.8" height="0.8"/></g>',
+}
+
+function clawd(act: Act | undefined): string {
+  return CLAWD_OPEN + (act ? PROPS[act] : '') + '</g></g>'
+}
+
+// Stars that burst up from her book when a long turn ends, each on its own heading and delay.
+const BURST_DELAYS = [0, 0.08, 0.16, 0.24, 0.32, 0.4, 0.12, 0.28]
+const BURST = [-105, -85, -65, -45, -25, -5, -125, -15]
+  .map((a, i) => `<g transform="translate(1290 214) rotate(${a})"><path class="burst b${i}" d="${STAR}"/></g>`)
+  .join('')
 
 function card(rows: CardRow[], p: Place): string {
   const w = 330
@@ -214,34 +264,56 @@ function card(rows: CardRow[], p: Place): string {
       const ry = 48 + i * rowH
       const p = row.percent
       const hot = p !== undefined && p >= 80
+      const warn = row.warn === true
       const fill = p === undefined ? 0 : Math.max(0, Math.min(inner, (inner * p) / 100))
       return (
         `<text class="ucl" x="20" y="${ry + 12}">${row.label}</text>` +
-        `<text class="ucv${p === undefined ? ' ucn' : ''}" x="${w - 20}" y="${ry + 12}" text-anchor="end">${row.value}</text>` +
+        `<text class="ucv${p === undefined ? ' ucn' : warn ? ' ucwv' : ''}" x="${w - 20}" y="${ry + 12}" text-anchor="end">${row.value}</text>` +
         `<rect class="ucb" x="20" y="${ry + 20}" width="${inner}" height="7" rx="3.5"/>` +
         (fill > 0 ? `<rect class="${hot ? 'uchot' : 'ucf'}" x="20" y="${ry + 20}" width="${fill.toFixed(1)}" height="7" rx="3.5"/>` : '') +
         `<text class="ucd" x="20" y="${ry + 42}">${row.detail}</text>`
       )
     })
     .join('')
+  const warned = rows.some(r => r.warn === true)
+  const glow = warned ? `<rect class="ucw" x="-6" y="-6" width="${w + 12}" height="${h + 12}" rx="19"/>` : ''
+  const badge = warned ? `<g class="ucwb"><circle cx="${w - 4}" cy="4" r="13"/><text x="${w - 4}" y="10" text-anchor="middle">!</text></g>` : ''
   return (
-    `<g transform="translate(${CARD_HOME.x + p.x} ${CARD_HOME.y + p.y})${p.s === 1 ? '' : ` scale(${Math.round(p.s * 1000) / 1000})`}"><rect class="ucp" width="${w}" height="${h}" rx="14"/>` +
+    `<g transform="translate(${CARD_HOME.x + p.x} ${CARD_HOME.y + p.y})${p.s === 1 ? '' : ` scale(${Math.round(p.s * 1000) / 1000})`}">${glow}<rect class="ucp" width="${w}" height="${h}" rx="14"/>` +
     `<rect class="uct" x="${w / 2 - 36}" y="-10" width="72" height="22" rx="3" transform="rotate(-3 ${w / 2} 0)"/>` +
-    `<text class="uch" x="20" y="32">USAGE</text>${body}</g>`
+    `<text class="uch" x="20" y="32">USAGE</text>${body}${badge}</g>`
   )
 }
 
 /** The whole scene for this moment: where things sit, whether a turn is running, the usage rows. */
-export function buildScene(args: { rows: CardRow[]; layout: Layout; isWorking: boolean; now: number }): string {
+export function buildScene(args: {
+  rows: CardRow[]
+  layout: Layout
+  isWorking: boolean
+  now: number
+  /** What Clawd does while Claude works, from the tool it last called. */
+  act?: Act
+  /** When the last long turn ended (ms), for the done effect; 0 or absent for none. */
+  doneAt?: number
+}): string {
   const { rows, layout, isWorking, now } = args
   const mood = isWorking ? 'working' : 'idle'
+  const act = isWorking ? args.act : undefined
+  const doneAge = args.doneAt ? now - args.doneAt : -1
+  const done = doneAge >= 0 && doneAge < DONE_MS
+  // A redraw mid-effect carries on from where it is rather than starting it over.
+  const doneDelay = done
+    ? ['.done .clawd', ...BURST_DELAYS.map((_, i) => `.done .b${i}`)]
+        .map((sel, i) => `${sel}{animation-delay:${((i === 0 ? 0.2 : BURST_DELAYS[i - 1]!) - doneAge / 1000).toFixed(2)}s}`)
+        .join('')
+    : ''
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMaxYMax slice">` +
-    `<style>${STYLE}${phase(now, mood)}</style>` +
-    `<g class="${mood}">` +
+    `<style>${STYLE}${phase(now, mood)}${doneDelay}</style>` +
+    `<g class="${mood}${act ? ` act act-${act}` : ''}${done ? ' done' : ''}">` +
     GROUND +
-    `<g transform="${placed(layout.girl, FEET)}"><g class="girl"><g transform="${TRACE}">${GIRL}</g>${LIDS}${SPARKS}</g></g>` +
-    `<g transform="${placed(layout.clawd, BOOKS_FOOT)}"><g transform="${TRACE}">${BOOKS}</g>${CLAWD}</g>` +
+    `<g transform="${placed(layout.girl, FEET)}"><g class="girl"><g transform="${TRACE}">${GIRL}</g>${LIDS}${SPARKS}${done ? BURST : ''}</g></g>` +
+    `<g transform="${placed(layout.clawd, BOOKS_FOOT)}"><g transform="${TRACE}">${BOOKS}</g>${clawd(act)}</g>` +
     card(rows, layout.card) +
     '</g></svg>'
   )

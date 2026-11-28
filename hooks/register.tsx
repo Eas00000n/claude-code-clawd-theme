@@ -18,6 +18,7 @@ import type { StepName } from './layout'
 import { makeColors } from './make-colors.js'
 import type { DragMapPost, DragMapProps } from './drag-map'
 import { buildScene, DEFAULT_LAYOUT, FIGURES } from './scene'
+import type { Act } from './scene'
 import { STICKER_PICS } from './sticker-pics'
 import { captionOf, langOf, PAGE_SIZE, STICKERS, TRAY_LABEL } from './stickers'
 import type { StickerLang } from './stickers'
@@ -30,7 +31,12 @@ const LAYOUT_KEY = 'layout'
 const LIMIT_KEY = 'contextLimit'
 const OFF_KEY = 'themeOff'
 /** This build's version, for /clawd-theme status. */
-export const VERSION = '1.0.2'
+export const VERSION = '1.1.0'
+const SOUND_KEY = 'soundOff'
+/** A main turn at least this long plays the done chime and stars when it ends. */
+export const LONG_TURN_MS = 30_000
+/** Where each usage row starts to warn: context fills sooner than the rate limits matter. */
+export const WARN_AT = { context: 80, fiveHour: 90, weekly: 90 } as const
 
 // Change a tag when its value's fields change: it declines what an earlier
 // version stored, which outlives a reload.
@@ -46,6 +52,7 @@ const stickersOpen = atom({ plugin: 'clawd-library', key: 'stickersOpen' } as co
 const LANG_KEY = 'stickerLang'
 const stickerLang = atom({ plugin: 'clawd-library', key: 'stickerLang' } as const, 'zh-CN' as StickerLang, { shape: 'lang-1' })
 const stickerPage = atom({ plugin: 'clawd-library', key: 'stickerPage' } as const, 0, { shape: 'page-1' })
+const act = atom({ plugin: 'clawd-library', key: 'act' } as const, '' as '' | Act, { shape: 'act-1' })
 const working = atom({ plugin: 'clawd-library', key: 'isWorking' } as const, false, { shape: 'working-1' })
 
 // Cream paper and tangerine by day, deep night blue after dark: the scene's own colors.
@@ -163,6 +170,7 @@ export function rowsOf(u: UsageSnapshot, now: number, manualLimit = 0): CardRow[
       label: 'Context',
       value: pctText(contextPct),
       percent: contextPct,
+      warn: contextPct !== undefined && contextPct >= WARN_AT.context,
       detail:
         used !== undefined && limit !== undefined
           ? `${tokens(used)} / ${tokens(limit)} tokens · ${source}`
@@ -174,12 +182,14 @@ export function rowsOf(u: UsageSnapshot, now: number, manualLimit = 0): CardRow[
       label: '5-hour limit',
       value: pctText(fiveHour?.percentUsed),
       percent: fiveHour?.percentUsed,
+      warn: (fiveHour?.percentUsed ?? 0) >= WARN_AT.fiveHour,
       detail: resetsIn(fiveHour?.resetsAt, now) ?? 'No reading yet',
     },
     {
       label: 'Weekly · All Models',
       value: pctText(weekly?.percentUsed),
       percent: weekly?.percentUsed,
+      warn: (weekly?.percentUsed ?? 0) >= WARN_AT.weekly,
       detail: resetsIn(weekly?.resetsAt, now) ?? 'No reading yet',
     },
   ]
@@ -270,6 +280,45 @@ const diag = {
   backdropSurface: undefined as string | undefined,
 }
 
+// Turn timing for the done effect, kept in the module: the backdrop shows it from here.
+let turnStartedAt = 0
+let doneStart = 0
+// Rows this session has warned about, so a toast comes once per crossing, not on every reading.
+const warned = new Set<string>()
+
+/** The toast for a row that just crossed its warning line. */
+export function warnText(row: { label: string; value: string; detail: string }): string {
+  return row.label === 'Context'
+    ? `Context is ${row.value} full. /compact now keeps what matters before auto-compact cuts in.`
+    : `${row.label} at ${row.value}. ${row.detail}.`
+}
+
+/** Toasts each row that has just crossed its line; a row warns again only after it dropped back. */
+function warnRows($: EngineInterface, rows: readonly { label: string; value: string; detail: string; warn?: boolean }[]): void {
+  for (const row of rows) {
+    if (row.warn === true && !warned.has(row.label)) {
+      warned.add(row.label)
+      $.ui.toast(warnText(row), { timeoutMs: 8000 })
+    } else if (row.warn !== true) {
+      warned.delete(row.label)
+    }
+  }
+}
+
+/** Which of Clawd's acts a tool call shows, or undefined to keep what he is doing. */
+export function actOf(tool: string): Act | undefined {
+  if (['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'PowerShell'].includes(tool)) {
+    return 'type'
+  }
+  if (tool === 'Read') {
+    return 'read'
+  }
+  if (['Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch', 'LSP'].includes(tool)) {
+    return 'search'
+  }
+  return undefined
+}
+
 /** What /clawd-theme status says: enough for someone else to tell why the backdrop is missing. */
 async function statusText($: EngineInterface): Promise<string> {
   const off = (await $.store.get(OFF_KEY)) === true
@@ -298,6 +347,7 @@ async function statusText($: EngineInterface): Promise<string> {
     `Theme: ${off ? 'off (/clawd-theme on)' : set === undefined ? 'not set' : set.isDrawn ? 'set, an app draws themes' : `set, not drawn: ${set.reason}`}`,
     `Backdrop asked to draw: ${diag.backdropAsks} time${diag.backdropAsks === 1 ? '' : 's'} this session${diag.backdropSurface ? ` (last on ${diag.backdropSurface})` : ''}`,
     `Context limit: ${limit !== undefined ? tokens(limit) : 'not known yet'} (${source})`,
+    `Done chime after long turns: ${(await $.store.get(SOUND_KEY)) === true ? 'off' : 'on'}`,
     diag.backdropAsks === 0 && !off
       ? 'The app has not asked for the backdrop yet: it may not draw backdrop scenes on this platform or version.'
       : '',
@@ -322,7 +372,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'clawd-theme',
       description: 'Turn the Clawd library look on or off (off is the app\'s own look)',
-      argumentHint: '<on | off | status>',
+      argumentHint: '<on | off | status | sound on|off>',
     })
 
     await $.command.register({ name: 'usage-pane', description: 'Show context and plan usage in a side pane' })
@@ -373,6 +423,14 @@ export const register: Register = on => {
     const off = (await $.store.get(OFF_KEY)) === true
     if (arg === 'status') {
       return { text: await statusText($) }
+    }
+    if (arg === 'sound off') {
+      await $.store.set(SOUND_KEY, true)
+      return { text: 'Done chime off. The stars still show when a long turn ends.' }
+    }
+    if (arg === 'sound on') {
+      await $.store.delete(SOUND_KEY)
+      return { text: 'Done chime on: it plays when a turn of 30 seconds or more ends.' }
     }
     return { text: `The Clawd library look is ${off ? 'off' : 'on'}. Use /clawd-theme on, off or status.` }
   })
@@ -441,14 +499,32 @@ export const register: Register = on => {
     // The window changes with the model or the settings: read it again when the fill moved.
     const before = await read($, usage)
     const compact = e.changed.includes('context') || before.compactWindow === undefined ? await compactWindowOf($) : before.compactWindow
-    await update($, usage, () => snapshot(e.context, e.rateLimits, compact))
+    const next_ = snapshot(e.context, e.rateLimits, compact)
+    await update($, usage, () => next_)
+    try {
+      warnRows($, rowsOf(next_, await $.clock.now(), await read($, contextLimit)))
+    } catch {}
 
     return next(e)
   })
 
   // Main turns only: a subagent's turn does not change her mood.
+  // The tool Claude calls sets what Clawd does with his hands until the next one, or the turn's end.
+  on('tool.call', async ($, e, next) => {
+    try {
+      const a = actOf(e.tool)
+      if (a !== undefined && (await read($, act)) !== a) {
+        await update($, act, () => a)
+        $.ui.invalidate('ui.render')
+      }
+    } catch {}
+    return next(e)
+  })
+
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
+      turnStartedAt = await $.clock.now()
+      await update($, act, () => '')
       await update($, working, () => true)
       await syncFromStore($)
     }
@@ -458,7 +534,17 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
+      const now = await $.clock.now()
+      if (turnStartedAt > 0 && now - turnStartedAt >= LONG_TURN_MS) {
+        doneStart = now
+        if ((await $.store.get(SOUND_KEY)) !== true) {
+          void $.audio.play({ asset: 'sounds/done.wav' }).catch(() => undefined)
+        }
+      }
+      turnStartedAt = 0
+      await update($, act, () => '')
       await update($, working, () => false)
+      $.ui.invalidate('ui.render')
     }
 
     return next(e)
@@ -474,7 +560,15 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const rows = rowsOf(await read($, usage), now, await read($, contextLimit))
     const isWorking = await read($, working)
-    const source = buildScene({ rows, layout: await read($, layoutAtom), isWorking, now })
+    const a = await read($, act)
+    const source = buildScene({
+      rows,
+      layout: await read($, layoutAtom),
+      isWorking,
+      now,
+      act: a === '' ? undefined : a,
+      doneAt: doneStart,
+    })
     const alt =
       `A girl with long orange hair ${isWorking ? 'reading intently' : 'reading'}, Clawd the pixel crab beside her on a stack of books. Usage: ` +
       rows.map(r => `${r.label} ${r.value}`).join(', ')

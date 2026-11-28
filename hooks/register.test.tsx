@@ -1,7 +1,7 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import { applyCommand, move, resize, wholeLayout } from './layout'
-import { parseTokens } from './register'
+import { actOf, parseTokens, warnText } from './register'
 import { DEFAULT_LAYOUT } from './scene'
 
 const PANE = {
@@ -25,7 +25,14 @@ const BACKDROP = {
   props: { scene: 'reading-room' },
 } as any
 
-function engine(on: any, themes: unknown[], stored: Record<string, unknown> = {}, opened: any[] = [], compactWindow?: number) {
+function engine(
+  on: any,
+  themes: unknown[],
+  stored: Record<string, unknown> = {},
+  opened: any[] = [],
+  compactWindow?: number,
+  fixedClock = true,
+) {
   on('theme.set', (_: unknown, e: unknown) => {
     themes.push(e)
     return { value: { isDrawn: true } }
@@ -50,7 +57,9 @@ function engine(on: any, themes: unknown[], stored: Record<string, unknown> = {}
       rateLimits: [],
     },
   }))
-  on('clock.now', () => ({ value: Date.parse('2026-11-25T10:00:00Z') }))
+  if (fixedClock) {
+    on('clock.now', () => ({ value: Date.parse('2026-11-25T10:00:00Z') }))
+  }
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
   on('session.measure', (_: unknown, e: any) => ({ changed: e.changed }))
   on('turn.start', () => ({ turnId: 't1' }))
@@ -432,7 +441,7 @@ test('/clawd-theme status reports versions, apps, whether the theme draws, and b
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   let text = (await $.command.run({ command: 'clawd-theme', args: 'status' } as any)).text ?? ''
-  expect(text.includes('Clawd Library 1.0.2')).toBe(true)
+  expect(text.includes('Clawd Library 1.1.0')).toBe(true)
   expect(text.includes('Claude Code: 2.1.330 · platform: windows')).toBe(true)
   expect(text.includes('Apps attached: none')).toBe(true)
   expect(text.includes('Theme: set, an app draws themes')).toBe(true)
@@ -445,4 +454,115 @@ test('/clawd-theme status reports versions, apps, whether the theme draws, and b
   expect(/Backdrop asked to draw: [1-9]/.test(text)).toBe(true)
   expect(text.includes('last on desktop')).toBe(true)
   expect(text.includes('has not asked')).toBe(false)
+})
+
+const START = Date.parse('2026-11-25T10:00:00Z')
+
+test('a row past its line makes the card glow and toasts once per crossing', async ($, on) => {
+  const toasts: string[] = []
+  engine(on, [])
+  on('ui.toast', (_: unknown, e: any) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  // The 5-hour limit is at 91% here, past its 90% line; context at 42% is not.
+  await $.session.measure(MEASURE as any)
+  await $.session.measure(MEASURE as any)
+  expect(toasts).toEqual(['5-hour limit at 91%. Resets in 2h 14m.'])
+
+  const ui = await $.ui.mount(BACKDROP)
+  const source = await sceneSource(ui)
+  expect(source.includes('class="ucw"')).toBe(true)
+  expect(source.includes('class="ucwb"')).toBe(true)
+  expect(source.includes('class="ucv ucwv" x="310" y="116"')).toBe(true)
+  expect(source.length < 131072).toBe(true)
+  await ui.unmount()
+
+  // Dropping back re-arms it.
+  await $.session.measure({ ...MEASURE, rateLimits: [{ ...MEASURE.rateLimits[0], percentUsed: 40 }, MEASURE.rateLimits[1]] } as any)
+  await $.session.measure(MEASURE as any)
+  expect(toasts.length).toBe(2)
+  expect(warnText({ label: 'Context', value: '83%', detail: '' }).startsWith('Context is 83% full. /compact')).toBe(true)
+})
+
+test('the tool Claude calls sets what Clawd holds, and the turn end clears it', async ($, on) => {
+  engine(on, [])
+  on('tool.call', () => ({ result: { content: [] } }) as any)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.turn.start({} as any)
+
+  for (const [tool, cls, prop] of [
+    ['Grep', 'act-search', 'class="mag"'],
+    ['Read', 'act-read', 'class="pg flip"'],
+    ['Bash', 'act-type', 'class="kbb"'],
+  ] as const) {
+    await $.tool.call({ tool, input: {} } as any)
+    const ui = await $.ui.mount(BACKDROP)
+    const source = await sceneSource(ui)
+    expect(source.includes(`<g class="working act ${cls}">`)).toBe(true)
+    expect(source.includes(prop)).toBe(true)
+    expect(source.length < 131072).toBe(true)
+    await ui.unmount()
+  }
+
+  await $.turn.complete({ reason: 'completed' } as any)
+  const ui = await $.ui.mount(BACKDROP)
+  const source = await sceneSource(ui)
+  expect(source.includes('<g class="idle">')).toBe(true)
+  expect(source.includes('class="kbb"')).toBe(false)
+  await ui.unmount()
+
+  expect(actOf('Edit')).toBe('type')
+  expect(actOf('mcp__x__y')).toBe(undefined)
+})
+
+test('a long turn ends with the chime and stars; a short one, or the chime turned off, does not ring', async ($, on) => {
+  const clock = mock.clock(on, { now: START })
+  const stored: Record<string, unknown> = {}
+  const played: any[] = []
+  engine(on, [], stored, [], undefined, false)
+  on('audio.play', (_: unknown, e: any) => {
+    played.push(e.clip)
+    return { value: undefined }
+  })
+  on('store.delete', (_: unknown, e: any) => {
+    delete stored[e.key]
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await $.turn.start({} as any)
+  await clock.advance(5_000)
+  await $.turn.complete({ reason: 'completed' } as any)
+  expect(played.length).toBe(0)
+
+  await $.turn.start({} as any)
+  await clock.advance(31_000)
+  await $.turn.complete({ reason: 'completed' } as any)
+  await clock.settle()
+  expect(played).toEqual([{ asset: 'sounds/done.wav' }])
+  let ui = await $.ui.mount(BACKDROP)
+  let source = await sceneSource(ui)
+  expect(source.includes('<g class="idle done">')).toBe(true)
+  expect(source.includes('class="burst b0"')).toBe(true)
+  await ui.unmount()
+
+  // The effect is over a few seconds on.
+  await clock.advance(3_000)
+  ui = await $.ui.mount(BACKDROP)
+  source = await sceneSource(ui)
+  expect(source.includes('<g class="idle">')).toBe(true)
+  expect(source.includes('burst b0')).toBe(false)
+  await ui.unmount()
+
+  await $.command.run({ command: 'clawd-theme', args: 'sound off' } as any)
+  expect(stored.soundOff).toBe(true)
+  await $.turn.start({} as any)
+  await clock.advance(40_000)
+  await $.turn.complete({ reason: 'completed' } as any)
+  await clock.settle()
+  expect(played.length).toBe(1)
+  await $.command.run({ command: 'clawd-theme', args: 'sound on' } as any)
+  expect(stored.soundOff).toBe(undefined)
 })

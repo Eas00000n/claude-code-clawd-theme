@@ -40,6 +40,8 @@ declare module 'claude-code' {
       stickerPage: Shaped<number>
       /** The sticker captions' language, set with /clawd-stickers: Simplified or Traditional Chinese. */
       stickerLang: Shaped<'zh-CN' | 'zh-TW'>
+      /** What Clawd does with his hands while Claude works, from the last tool it called; '' for none. */
+      act: Shaped<'' | 'type' | 'read' | 'search'>
     }
   }
 }
