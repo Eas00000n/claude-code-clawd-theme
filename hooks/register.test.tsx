@@ -441,7 +441,7 @@ test('/clawd-theme status reports versions, apps, whether the theme draws, and b
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   let text = (await $.command.run({ command: 'clawd-theme', args: 'status' } as any)).text ?? ''
-  expect(text.includes('Clawd Library 1.1.0')).toBe(true)
+  expect(text.includes('Clawd Library 1.1.1')).toBe(true)
   expect(text.includes('Claude Code: 2.1.330 · platform: windows')).toBe(true)
   expect(text.includes('Apps attached: none')).toBe(true)
   expect(text.includes('Theme: set, an app draws themes')).toBe(true)
@@ -497,7 +497,7 @@ test('the tool Claude calls sets what Clawd holds, and the turn end clears it', 
     ['Read', 'act-read', 'class="pg flip"'],
     ['Bash', 'act-type', 'class="kbb"'],
   ] as const) {
-    await $.tool.call({ tool, input: {} } as any)
+    await $.tool.call({ tool, input: { command: 'npm test' } } as any)
     const ui = await $.ui.mount(BACKDROP)
     const source = await sceneSource(ui)
     expect(source.includes(`<g class="working act ${cls}">`)).toBe(true)
@@ -505,6 +505,11 @@ test('the tool Claude calls sets what Clawd holds, and the turn end clears it', 
     expect(source.length < 131072).toBe(true)
     await ui.unmount()
   }
+
+  await $.tool.call({ tool: 'Bash', input: { command: 'rg -n atom hooks' } } as any)
+  const searching = await $.ui.mount(BACKDROP)
+  expect((await sceneSource(searching)).includes('<g class="working act act-search">')).toBe(true)
+  await searching.unmount()
 
   await $.turn.complete({ reason: 'completed' } as any)
   const ui = await $.ui.mount(BACKDROP)
@@ -515,6 +520,15 @@ test('the tool Claude calls sets what Clawd holds, and the turn end clears it', 
 
   expect(actOf('Edit')).toBe('type')
   expect(actOf('mcp__x__y')).toBe(undefined)
+  // A search run in the shell shows the magnifying glass too; other commands type.
+  expect(actOf('Bash', { command: 'grep -rn TODO src' })).toBe('search')
+  expect(actOf('Bash', { command: 'cd /repo && rg -n "foo" | head' })).toBe('search')
+  expect(actOf('Bash', { command: 'LC_ALL=C find . -name "*.ts"' })).toBe('search')
+  expect(actOf('Bash', { command: 'git grep -n atom' })).toBe('search')
+  expect(actOf('Bash', { command: '/usr/bin/grep x y' })).toBe('search')
+  expect(actOf('Bash', { command: 'npm test | grep fail' })).toBe('type')
+  expect(actOf('Bash', { command: 'git status' })).toBe('type')
+  expect(actOf('Bash', {})).toBe('type')
 })
 
 test('a long turn ends with the chime and stars; a short one, or the chime turned off, does not ring', async ($, on) => {

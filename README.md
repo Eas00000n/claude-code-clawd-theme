@@ -22,8 +22,8 @@ reading and Clawd on a stack of books, a live usage card, and a sticker tray of 
   context 超过 80% 或额度超过 90% 时，卡片会发光并挂上 ! 标记，同时弹一次提示（context 快满时提醒你 `/compact`）。
 - **Done chime 做完提示**: when a turn of 30 seconds or more ends, a soft chime plays (macOS) and stars burst from her book. `/clawd-theme sound off` keeps it quiet.
   30 秒以上的任务结束时，播放一声轻柔的提示音（macOS），她的书里飞出星星；`/clawd-theme sound off` 可关闭声音。
-- **Clawd at work Clawd 干活**: while Claude works, Clawd types on a keyboard for commands and edits, reads a book for file reads, and sweeps a magnifying glass for searches.
-  Claude 工作时，Clawd 会根据工具换动作：运行命令和改文件时敲键盘，读文件时看书，搜索时拿放大镜。
+- **Clawd at work Clawd 干活**: while Claude works, Clawd types on a keyboard for commands and edits, reads a book for file reads, and sweeps a magnifying glass for searches (shell `grep`, `rg` and `find` included).
+  Claude 工作时，Clawd 会根据工具换动作：运行命令和改文件时敲键盘，读文件时看书，搜索时拿放大镜（命令行里的 `grep`、`rg`、`find` 也算）。
 - **Sticker tray 表情包**: a ✿ 表情包 button above the prompt opens her chibi stickers, each with a common Chinese prompt (继续, 这是什么意思？, 跑一下测试 …). Click a caption to put it in the prompt box.
   聊天框上方的 ✿ 表情包按钮，点开是她的 Q 版表情包，点下面的文字就把常用提示词放进输入框。
 - **Layout 布局**: drag the card, the girl and Clawd on a small map to move or resize them; the layout is shared by every session.

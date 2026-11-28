@@ -31,7 +31,7 @@ const LAYOUT_KEY = 'layout'
 const LIMIT_KEY = 'contextLimit'
 const OFF_KEY = 'themeOff'
 /** This build's version, for /clawd-theme status. */
-export const VERSION = '1.1.0'
+export const VERSION = '1.1.1'
 const SOUND_KEY = 'soundOff'
 /** A main turn at least this long plays the done chime and stars when it ends. */
 export const LONG_TURN_MS = 30_000
@@ -306,7 +306,10 @@ function warnRows($: EngineInterface, rows: readonly { label: string; value: str
 }
 
 /** Which of Clawd's acts a tool call shows, or undefined to keep what he is doing. */
-export function actOf(tool: string): Act | undefined {
+export function actOf(tool: string, input?: unknown): Act | undefined {
+  if ((tool === 'Bash' || tool === 'PowerShell') && isSearchCommand(commandOf(input))) {
+    return 'search'
+  }
   if (['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'PowerShell'].includes(tool)) {
     return 'type'
   }
@@ -317,6 +320,29 @@ export function actOf(tool: string): Act | undefined {
     return 'search'
   }
   return undefined
+}
+
+function commandOf(input: unknown): string {
+  const c = typeof input === 'object' && input !== null ? (input as { command?: unknown }).command : undefined
+  return typeof c === 'string' ? c : ''
+}
+
+const SEARCHERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'find', 'fd', 'locate', 'select-string'])
+
+/**
+ * Whether a shell command is a search: the first command that does real work (past `cd`, `export`,
+ * variable settings and `time`) is grep, rg, find and the like, or `git grep`.
+ */
+export function isSearchCommand(command: string): boolean {
+  for (const part of command.split(/&&|\|\||;|\||\n/)) {
+    const words = part.trim().split(/\s+/).filter(w => w !== '' && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) && w !== 'time')
+    const first = (words[0] ?? '').replace(/^.*\//, '').toLowerCase()
+    if (first === '' || first === 'cd' || first === 'export' || first === 'pushd' || first === 'set') {
+      continue
+    }
+    return SEARCHERS.has(first) || (first === 'git' && words[1] === 'grep')
+  }
+  return false
 }
 
 /** What /clawd-theme status says: enough for someone else to tell why the backdrop is missing. */
@@ -512,7 +538,7 @@ export const register: Register = on => {
   // The tool Claude calls sets what Clawd does with his hands until the next one, or the turn's end.
   on('tool.call', async ($, e, next) => {
     try {
-      const a = actOf(e.tool)
+      const a = actOf(e.tool, (e as { input?: unknown }).input)
       if (a !== undefined && (await read($, act)) !== a) {
         await update($, act, () => a)
         $.ui.invalidate('ui.render')
